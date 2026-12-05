@@ -22,9 +22,11 @@ jobs:
           import re
           import json
           from pathlib import Path
-          from collections import defaultdict
+from collections import defaultdict
 
-          url = "https://opendata.bnportugal.gov.pt/docs/catalogo.csv.zip"
+csv.field_size_limit(2147483647)
+
+url = "https://opendata.bnportugal.gov.pt/docs/catalogo.csv.zip"
 
           print("Descargando catálogo...", flush=True)
           urllib.request.urlretrieve(url, "catalogo.zip")
