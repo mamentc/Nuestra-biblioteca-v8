@@ -1,0 +1,51 @@
+name: Comprobar catálogo portugués
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  comprobar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Descargar y comprobar catálogo BNP
+        run: |
+          python - <<'PY'
+          import urllib.request
+          import json
+          import pathlib
+
+          api = "https://dados.gov.pt/api/1/datasets/catalogo-bnp/"
+          with urllib.request.urlopen(api, timeout=60) as r:
+              data = json.load(r)
+
+          recursos = data["resources"]
+          csv = next(
+              r for r in recursos
+              if str(r.get("format", "")).lower() == "csv"
+          )
+
+          url = csv["url"]
+          print("Descargando catálogo:", url, flush=True)
+          urllib.request.urlretrieve(url, "catalogo.csv")
+
+          archivo = pathlib.Path("catalogo.csv")
+          print("Tamaño:", archivo.stat().st_size)
+
+          isbn = ["9789720726407", "9789722133708"]
+          encontrados = {i: False for i in isbn}
+
+          with archivo.open("r", encoding="utf-8", errors="replace") as f:
+              for linea in f:
+                  texto = linea.replace("-", "").replace(" ", "")
+                  for i in isbn:
+                      if i in texto:
+                          encontrados[i] = True
+                          print("Registro encontrado:", linea[:2000])
+
+          for i, resultado in encontrados.items():
+              print(i, "ENCONTRADO" if resultado else "NO ENCONTRADO")
+          PY
