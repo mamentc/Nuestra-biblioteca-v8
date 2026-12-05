@@ -15,37 +15,49 @@ jobs:
         run: |
           python - <<'PY'
           import urllib.request
-          import json
-          import pathlib
+          import zipfile
+          import io
+          import re
 
-          api = "https://dados.gov.pt/api/1/datasets/catalogo-bnp/"
-          with urllib.request.urlopen(api, timeout=60) as r:
-              data = json.load(r)
+          url = "https://opendata.bnportugal.gov.pt/docs/catalogo.csv.zip"
 
-          recursos = data["resources"]
-          csv = next(
-              r for r in recursos
-              if str(r.get("format", "")).lower() == "csv"
-          )
+          print("Descargando catálogo portugués", flush=True)
+          urllib.request.urlretrieve(url, "catalogo.zip")
 
-          url = csv["url"]
-          print("Descargando catálogo:", url, flush=True)
-          urllib.request.urlretrieve(url, "catalogo.csv")
+          objetivos = {
+              "9789720726407": ["9789720726407", "9720726407"],
+              "9789722133708": ["9789722133708", "9722133705"]
+          }
 
-          archivo = pathlib.Path("catalogo.csv")
-          print("Tamaño:", archivo.stat().st_size)
+          encontrados = {i: False for i in objetivos}
 
-          isbn = ["9789720726407", "9789722133708"]
-          encontrados = {i: False for i in isbn}
+          with zipfile.ZipFile("catalogo.zip") as z:
+              print("Archivos del ZIP:", z.namelist())
 
-          with archivo.open("r", encoding="utf-8", errors="replace") as f:
-              for linea in f:
-                  texto = linea.replace("-", "").replace(" ", "")
-                  for i in isbn:
-                      if i in texto:
-                          encontrados[i] = True
-                          print("Registro encontrado:", linea[:2000])
+              for nombre in z.namelist():
+                  if not nombre.lower().endswith(".csv"):
+                      continue
 
-          for i, resultado in encontrados.items():
-              print(i, "ENCONTRADO" if resultado else "NO ENCONTRADO")
+                  print("Analizando:", nombre, flush=True)
+
+                  with z.open(nombre) as archivo:
+                      lector = io.TextIOWrapper(
+                          archivo,
+                          encoding="utf-8-sig",
+                          errors="replace"
+                      )
+
+                      for numero, linea in enumerate(lector):
+                          if numero == 0:
+                              print("Cabecera:", linea[:3000])
+
+                          texto = re.sub(r"[\s\-]", "", linea)
+
+                          for isbn, variantes in objetivos.items():
+                              if any(v in texto for v in variantes):
+                                  encontrados[isbn] = True
+                                  print("Registro encontrado:", linea[:3000])
+
+          for isbn, resultado in encontrados.items():
+              print(isbn, "ENCONTRADO" if resultado else "NO ENCONTRADO")
           PY
