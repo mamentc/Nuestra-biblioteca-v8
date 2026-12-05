@@ -1,0 +1,81 @@
+name: Publicar catálogo portugués
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Localizar catálogo generado
+        id: buscar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RUN_ID=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/catalogo-portugal.yml/runs?status=success&per_page=1" \
+            --jq '.workflow_runs[0].id // empty')
+
+          if [ -z "$RUN_ID" ]; then
+            echo "No se encontró una ejecución correcta"
+            exit 1
+          fi
+
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "Ejecución localizada: $RUN_ID"
+
+      - name: Recuperar catálogo
+        uses: actions/download-artifact@v4
+        with:
+          name: catalogo-portugal
+          path: catalogo-pt
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.buscar.outputs.run_id }}
+
+      - name: Comprobar catálogo
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          archivos = list(Path("catalogo-pt").glob("*.json"))
+          print("Archivos recuperados:", len(archivos))
+
+          assert len(archivos) > 10000
+
+          isbn = "9789720726407"
+          ruta = Path("catalogo-pt") / (isbn[:9] + ".json")
+
+          datos = json.loads(ruta.read_text(encoding="utf-8"))
+          assert isbn in datos
+
+          print("Libro de prueba:", datos[isbn]["title"])
+          PY
+
+      - name: Publicar catálogo en rama independiente
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir publicacion
+          mv catalogo-pt publicacion/
+
+          cd publicacion
+
+          git init -b catalogo-pt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add .
+          git commit -m "Publicar índice bibliográfico BNP"
+
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          git push --force origin catalogo-pt
+
+          echo "CATÁLOGO PUBLICADO CORRECTAMENTE"
