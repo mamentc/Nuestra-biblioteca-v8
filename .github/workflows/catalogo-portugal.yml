@@ -22,11 +22,11 @@ jobs:
           import re
           import json
           from pathlib import Path
-from collections import defaultdict
+          from collections import defaultdict
 
-csv.field_size_limit(2147483647)
+          csv.field_size_limit(2147483647)
 
-url = "https://opendata.bnportugal.gov.pt/docs/catalogo.csv.zip"
+          url = "https://opendata.bnportugal.gov.pt/docs/catalogo.csv.zip"
 
           print("Descargando catálogo...", flush=True)
           urllib.request.urlretrieve(url, "catalogo.zip")
@@ -61,6 +61,8 @@ url = "https://opendata.bnportugal.gov.pt/docs/catalogo.csv.zip"
                   if n.endswith("/catalogo.csv")
               )
 
+              print("Procesando:", nombre, flush=True)
+
               with z.open(nombre) as archivo:
                   lector = csv.reader(io.TextIOWrapper(
                       archivo,
@@ -70,16 +72,20 @@ url = "https://opendata.bnportugal.gov.pt/docs/catalogo.csv.zip"
 
                   cabecera = next(lector)
 
-                  for fila in lector:
+                  for numero, fila in enumerate(lector, 1):
+
                       if len(fila) == len(cabecera)+1 and fila[2] == "Book":
                           fila = fila[:1] + fila[2:]
+
+                      if len(fila) != len(cabecera):
+                          continue
 
                       datos = dict(zip(cabecera, fila))
 
                       campo = datos.get("ISBN", "")
 
                       candidatos = re.findall(
-                          r"(?<!\d)(?:97[89][\d -]{10,18}|\d[\d -]{8,14}[\dXx])(?!\d)",
+                          r"(?<!\d)(?:97[89](?:[\s-]*\d){10}|\d(?:[\s-]*\d){8}[\s-]*[\dXx])(?!\d)",
                           campo
                       )
 
@@ -114,6 +120,9 @@ url = "https://opendata.bnportugal.gov.pt/docs/catalogo.csv.zip"
 
                           if not anterior or sum(bool(v) for v in libro.values()) > sum(bool(v) for v in anterior.values()):
                               grupo[isbn] = libro
+
+                      if numero % 100000 == 0:
+                          print("Registros procesados:", numero, flush=True)
 
           destino = Path("catalogo-pt")
           destino.mkdir(exist_ok=True)
