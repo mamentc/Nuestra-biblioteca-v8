@@ -1,4 +1,4 @@
-name: Comprobar catálogo portugués
+name: Generar índice bibliográfico portugués
 
 on:
   workflow_dispatch:
@@ -7,57 +7,138 @@ permissions:
   contents: read
 
 jobs:
-  comprobar:
+  generar:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+
     steps:
-      - name: Descargar y comprobar catálogo BNP
+      - name: Descargar y procesar catálogo BNP
         run: |
           python - <<'PY'
           import urllib.request
           import zipfile
+          import csv
           import io
           import re
+          import json
+          from pathlib import Path
+          from collections import defaultdict
 
           url = "https://opendata.bnportugal.gov.pt/docs/catalogo.csv.zip"
 
-          print("Descargando catálogo portugués", flush=True)
+          print("Descargando catálogo...", flush=True)
           urllib.request.urlretrieve(url, "catalogo.zip")
 
-          objetivos = {
-              "9789720726407": ["9789720726407", "9720726407"],
-              "9789722133708": ["9789722133708", "9722133705"]
-          }
+          indice = defaultdict(dict)
 
-          encontrados = {i: False for i in objetivos}
+          def isbn13(valor):
+              n = re.sub(r"[^0-9Xx]", "", valor).upper()
+
+              if len(n) == 10:
+                  if not n[:9].isdigit():
+                      return None
+                  if sum((10-i)*(10 if c=="X" else int(c))
+                         for i,c in enumerate(n)) % 11:
+                      return None
+                  n = "978" + n[:9]
+                  n += str((-sum(int(c)*(1 if i%2==0 else 3)
+                                for i,c in enumerate(n))) % 10)
+
+              if len(n) != 13 or not n.isdigit():
+                  return None
+              if not n.startswith(("978", "979")):
+                  return None
+              if sum(int(c)*(1 if i%2==0 else 3)
+                     for i,c in enumerate(n)) % 10:
+                  return None
+              return n
 
           with zipfile.ZipFile("catalogo.zip") as z:
-              print("Archivos del ZIP:", z.namelist())
+              nombre = next(
+                  n for n in z.namelist()
+                  if n.endswith("/catalogo.csv")
+              )
 
-              for nombre in z.namelist():
-                  if not nombre.lower().endswith(".csv"):
-                      continue
+              with z.open(nombre) as archivo:
+                  lector = csv.reader(io.TextIOWrapper(
+                      archivo,
+                      encoding="utf-8-sig",
+                      errors="replace"
+                  ))
 
-                  print("Analizando:", nombre, flush=True)
+                  cabecera = next(lector)
 
-                  with z.open(nombre) as archivo:
-                      lector = io.TextIOWrapper(
-                          archivo,
-                          encoding="utf-8-sig",
-                          errors="replace"
+                  for fila in lector:
+                      if len(fila) == len(cabecera)+1 and fila[2] == "Book":
+                          fila = fila[:1] + fila[2:]
+
+                      datos = dict(zip(cabecera, fila))
+
+                      campo = datos.get("ISBN", "")
+
+                      candidatos = re.findall(
+                          r"(?<!\d)(?:97[89][\d -]{10,18}|\d[\d -]{8,14}[\dXx])(?!\d)",
+                          campo
                       )
 
-                      for numero, linea in enumerate(lector):
-                          if numero == 0:
-                              print("Cabecera:", linea[:3000])
+                      for candidato in candidatos:
+                          isbn = isbn13(candidato)
+                          if not isbn:
+                              continue
 
-                          texto = re.sub(r"[\s\-]", "", linea)
+                          titulo = datos.get("Title", "").strip()
+                          if not titulo:
+                              continue
 
-                          for isbn, variantes in objetivos.items():
-                              if any(v in texto for v in variantes):
-                                  encontrados[isbn] = True
-                                  print("Registro encontrado:", linea[:3000])
+                          libro = {
+                              "isbn": isbn,
+                              "title": titulo,
+                              "subtitle": datos.get("Subtitle", ""),
+                              "author": datos.get("Authors", ""),
+                              "publisher": datos.get("Name of Publisher", ""),
+                              "year": datos.get("Date of Publication", ""),
+                              "language": datos.get("Language of Text", ""),
+                              "edition": datos.get("Edition", ""),
+                              "series": datos.get("Series", ""),
+                              "pages": datos.get("Extent of Item", ""),
+                              "classification": datos.get("Universal Decimal Classification", ""),
+                              "cover": datos.get("Image", "").replace("http://", "https://"),
+                              "url": datos.get("Persistent URL", ""),
+                              "source": "Biblioteca Nacional de Portugal"
+                          }
 
-          for isbn, resultado in encontrados.items():
-              print(isbn, "ENCONTRADO" if resultado else "NO ENCONTRADO")
+                          grupo = indice[isbn[:9]]
+                          anterior = grupo.get(isbn)
+
+                          if not anterior or sum(bool(v) for v in libro.values()) > sum(bool(v) for v in anterior.values()):
+                              grupo[isbn] = libro
+
+          destino = Path("catalogo-pt")
+          destino.mkdir(exist_ok=True)
+
+          total = 0
+
+          for prefijo, libros in indice.items():
+              ruta = destino / (prefijo + ".json")
+              ruta.write_text(
+                  json.dumps(libros, ensure_ascii=False),
+                  encoding="utf-8"
+              )
+              total += len(libros)
+
+          print("TOTAL DE ISBN:", total)
+          print("ARCHIVOS GENERADOS:", len(indice))
+
+          for isbn in ["9789720726407", "9789722133708"]:
+              libro = indice.get(isbn[:9], {}).get(isbn)
+              print(isbn, json.dumps(libro, ensure_ascii=False)
+                    if libro else "NO ENCONTRADO")
+
           PY
+
+      - name: Guardar índice generado
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalogo-portugal
+          path: catalogo-pt/
+          retention-days: 7
